@@ -1,0 +1,51 @@
+FROM jupyter/minimal-notebook:python-3.11@sha256:1c4c8b6c7c27059c353d4e80523c2696e34723fde67d27418873ebeb42032551
+
+ARG HADOOP_AWS_VER=3.4.0
+ARG SCALA_BINARY=2.13
+ARG DELTA_VERSION=4.0.0
+ARG SPARK_VERSION=4.0.1
+
+USER root
+ENV DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
+
+# Jars para usar desde los notebooks con spark.jars=/opt/spark/jars/<jar>. No están en
+# el classpath por defecto: el pyspark de pip trae su propia carpeta de jars.
+# Maven Central a veces deja una descarga parada: si baja de 100 KB/s durante 60 s,
+# curl la corta y la reintenta, hasta 5 veces.
+RUN mkdir -p /opt/spark/jars && cd /opt/spark/jars && \
+    descargar() { curl -fL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 60 "$@"; } && \
+    # S3A / MinIO
+    descargar -O "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-common/${HADOOP_AWS_VER}/hadoop-common-${HADOOP_AWS_VER}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/${HADOOP_AWS_VER}/hadoop-aws-${HADOOP_AWS_VER}.jar" && \
+    descargar -o aws-java-sdk-bundle-2.23.19.jar "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.23.19/bundle-2.23.19.jar" && \
+    # Delta Lake
+    descargar -O "https://repo1.maven.org/maven2/io/delta/delta-spark_${SCALA_BINARY}/${DELTA_VERSION}/delta-spark_${SCALA_BINARY}-${DELTA_VERSION}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/io/delta/delta-storage/${DELTA_VERSION}/delta-storage-${DELTA_VERSION}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/antlr/antlr4-runtime/4.13.1/antlr4-runtime-4.13.1.jar" && \
+    # Kafka
+    descargar -O "https://repo1.maven.org/maven2/org/apache/spark/spark-sql-kafka-0-10_${SCALA_BINARY}/${SPARK_VERSION}/spark-sql-kafka-0-10_${SCALA_BINARY}-${SPARK_VERSION}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/apache/kafka/kafka-clients/3.9.1/kafka-clients-3.9.1.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/apache/commons/commons-pool2/2.12.0/commons-pool2-2.12.0.jar" && \
+    # SQL Server
+    descargar -O "https://repo1.maven.org/maven2/com/microsoft/sqlserver/mssql-jdbc/12.10.2.jre11/mssql-jdbc-12.10.2.jre11.jar"
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends openjdk-17-jre-headless && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+ENV PATH="$JAVA_HOME/bin:${PATH}"
+
+# python3 y pip son los de conda (/opt/conda/bin va primero en el PATH)
+RUN python3 -m pip install pip==26.3
+
+# requirements-jupyter.lock fija las versiones de todo lo que se instala.
+# Lo regenera el profesorado al actualizar el entorno.
+COPY requirements-jupyter.lock /tmp/requirements-jupyter.lock
+
+RUN pip3 install --no-cache-dir --prefer-binary -c /tmp/requirements-jupyter.lock \
+      jupyterlab ipywidgets pyspark==4.0.1 pandas findspark delta-spark==4.0.0
+
+# El compose fija la ruta exacta; esto vale si se usa la imagen sin él.
+ENV PYSPARK_PYTHON=python3 \
+    PYSPARK_DRIVER_PYTHON=python3

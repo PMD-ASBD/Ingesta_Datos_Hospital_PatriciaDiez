@@ -1,0 +1,27 @@
+# Estado generado por el entorno: se recrea con docker-compose/scripts/run.sh
+docker-compose/minio-data/
+docker-compose/logs/
+docker-compose/spark-data/
+
+# Lo genera airflow-init y contiene claves: cada instalación tiene las suyas
+docker-compose/config/airflow.cfg
+
+# Copias de los DAGs de ejemplo. Se nombran una a una para que los DAGs y jobs
+# propios que se creen en estas carpetas sí entren en git.
+docker-compose/dags/hospital_batch_medallion.py
+docker-compose/dags/hospital_streaming_micro_batch.py
+docker-compose/spark-apps/batch_00_detectar.py
+docker-compose/spark-apps/batch_01_bronze.py
+docker-compose/spark-apps/batch_02_silver.py
+docker-compose/spark-apps/batch_03_gold.py
+docker-compose/spark-apps/batch_04_scd1.py
+docker-compose/spark-apps/batch_05_auditoria.py
+docker-compose/spark-apps/stream_medallion.py
+
+# Copias que instala make load-notebooks: los originales están en notebooks/
+docker-compose/notebooks/*
+!docker-compose/notebooks/.gitkeep
+
+__pycache__/
+.ipynb_checkpoints/
+env/

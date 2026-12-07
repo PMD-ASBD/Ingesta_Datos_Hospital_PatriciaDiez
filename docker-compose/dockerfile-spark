@@ -1,0 +1,55 @@
+FROM spark:4.0.1-scala2.13-java21-python3-ubuntu@sha256:29aca24684889ac1bd5b44d27ea1aa2a9151f4ce0129ca3bc0093d5c89f5979c
+
+ARG HADOOP_AWS_VER=3.4.0
+ARG SCALA_BINARY=2.13
+ARG DELTA_VERSION=4.0.0
+ARG SPARK_VERSION=4.0.1
+
+USER root
+
+# Python 3.11, la misma versión menor que el driver (Airflow) y Jupyter
+RUN apt-get update && \
+    apt-get install -y software-properties-common && \
+    add-apt-repository ppa:deadsnakes/ppa && \
+    apt-get update && \
+    apt-get install -y python3.11 python3.11-distutils python3.11-venv curl && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN curl -sS https://bootstrap.pypa.io/get-pip.py | python3.11
+
+RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 1 && \
+    update-alternatives --install /usr/bin/pip pip /usr/local/bin/pip3.11 1
+
+RUN python3 -m pip install pip==26.3
+# pyspark va fijado a propósito: delta-spark solo pide pyspark>=4.0.0 y, sin fijarlo,
+# pip instala la última versión, que no coincide con el Spark de la imagen.
+RUN pip install --no-cache-dir delta-spark==4.0.0 pyspark==4.0.1
+
+ENV PYSPARK_PYTHON=python3.11
+ENV PYSPARK_DRIVER_PYTHON=python3.11
+ENV PATH="/opt/spark/bin:${PATH}"
+
+# /opt/spark/jars es el classpath del propio Spark: lo que se deja aquí lo cargan
+# el master, los workers y sus executors sin más configuración. La configuración
+# (S3A, Delta) la pone el driver en su SparkSession.
+# Maven Central a veces deja una descarga parada: si baja de 100 KB/s durante 60 s,
+# curl la corta y la reintenta, hasta 5 veces.
+RUN cd /opt/spark/jars && \
+    descargar() { curl -fL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 60 "$@"; } && \
+    # S3A / MinIO
+    descargar -O "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-common/${HADOOP_AWS_VER}/hadoop-common-${HADOOP_AWS_VER}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/${HADOOP_AWS_VER}/hadoop-aws-${HADOOP_AWS_VER}.jar" && \
+    descargar -o aws-java-sdk-bundle-2.23.19.jar "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.23.19/bundle-2.23.19.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/wildfly/openssl/wildfly-openssl/1.1.3.Final/wildfly-openssl-1.1.3.Final.jar" && \
+    # Delta Lake
+    descargar -O "https://repo1.maven.org/maven2/io/delta/delta-spark_${SCALA_BINARY}/${DELTA_VERSION}/delta-spark_${SCALA_BINARY}-${DELTA_VERSION}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/io/delta/delta-storage/${DELTA_VERSION}/delta-storage-${DELTA_VERSION}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/antlr/antlr4-runtime/4.13.1/antlr4-runtime-4.13.1.jar" && \
+    # Kafka
+    descargar -O "https://repo1.maven.org/maven2/org/apache/spark/spark-sql-kafka-0-10_${SCALA_BINARY}/${SPARK_VERSION}/spark-sql-kafka-0-10_${SCALA_BINARY}-${SPARK_VERSION}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/apache/spark/spark-token-provider-kafka-0-10_${SCALA_BINARY}/${SPARK_VERSION}/spark-token-provider-kafka-0-10_${SCALA_BINARY}-${SPARK_VERSION}.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/apache/kafka/kafka-clients/3.9.1/kafka-clients-3.9.1.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/apache/commons/commons-pool2/2.12.0/commons-pool2-2.12.0.jar" && \
+    descargar -O "https://repo1.maven.org/maven2/org/scala-lang/modules/scala-parallel-collections_${SCALA_BINARY}/1.2.0/scala-parallel-collections_${SCALA_BINARY}-1.2.0.jar" && \
+    # SQL Server
+    descargar -O "https://repo1.maven.org/maven2/com/microsoft/sqlserver/mssql-jdbc/12.10.2.jre11/mssql-jdbc-12.10.2.jre11.jar"
