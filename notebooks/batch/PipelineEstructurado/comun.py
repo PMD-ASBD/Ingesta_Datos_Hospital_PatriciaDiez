@@ -21,8 +21,19 @@ PAQUETES = ",".join([
     "com.microsoft.sqlserver:mssql-jdbc:12.8.1.jre11",
 ])
 
-spark = (SparkSession.builder.appName("pipeline_hospital")
-    .config("spark.jars.packages", PAQUETES)
+# JARs locales del contenedor (/opt/spark/jars)
+_JARS_DIR = "/opt/spark/jars"
+_JARS_LOCALES = [
+    f"{_JARS_DIR}/delta-spark_2.13-4.0.0.jar",
+    f"{_JARS_DIR}/delta-storage-4.0.0.jar",
+    f"{_JARS_DIR}/antlr4-runtime-4.13.1.jar",
+    f"{_JARS_DIR}/hadoop-aws-3.4.0.jar",
+    f"{_JARS_DIR}/aws-java-sdk-bundle-2.23.19.jar",
+    f"{_JARS_DIR}/mssql-jdbc-12.10.2.jre11.jar",
+]
+_USAR_JARS_LOCALES = all(os.path.exists(j) for j in _JARS_LOCALES)
+
+_builder = (SparkSession.builder.appName("pipeline_hospital")
     .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
     .config("spark.sql.catalog.spark_catalog",
             "org.apache.spark.sql.delta.catalog.DeltaCatalog")
@@ -31,8 +42,16 @@ spark = (SparkSession.builder.appName("pipeline_hospital")
     .config("spark.hadoop.fs.s3a.secret.key", "minioadmin123")
     .config("spark.hadoop.fs.s3a.path.style.access", "true")      # necesario en MinIO
     .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
-    .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
-    .getOrCreate())
+    .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem"))
+
+if _USAR_JARS_LOCALES:
+    _builder = (_builder
+        .config("spark.jars", ",".join(_JARS_LOCALES))
+        .config("spark.driver.extraClassPath", ":".join(_JARS_LOCALES)))
+else:
+    _builder = _builder.config("spark.jars.packages", PAQUETES)
+
+spark = _builder.getOrCreate()
 
 
 # spark = (SparkSession.builder.appName("pipeline_hospital")
@@ -104,6 +123,7 @@ DRIVER = "com.microsoft.sqlserver.jdbc.SQLServerDriver"
 
 ORIGEN_PACIENTES = "dbo.pacientes"
 ORIGEN_SENSORES = "dbo.sensores_paciente"
+ORIGEN_SENSOR_READINGS = "dbo.sensor_readings"
 
 
 def jdbc():

@@ -27,6 +27,9 @@ EMAIL_RE = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 EDAD_MIN, EDAD_MAX = 0, 120
 # Rango físicamente posible para un cuerpo humano vivo; fuera de él es fallo del sensor.
 TEMP_MIN_FISICA, TEMP_MAX_FISICA = 25.0, 45.0
+# Rangos físicos para sensor_readings (las anomalías clínicas se tratan en Gold)
+PULSE_MIN_FISICO, PULSE_MAX_FISICO = 1, 300
+ECG_MIN_FISICO, ECG_MAX_FISICO = -5.0, 5.0
 # Gold cuenta las lecturas rechazadas con este motivo: no cambiar el texto sin revisar gold.py
 MOTIVO_SPO2_IMPOSIBLE = "spo2 imposible (<= 0 o > 100)"
 # LSN y seqval de SQL Server son binary(10); un seqval nulo se trata como el menor posible
@@ -68,6 +71,19 @@ REGLAS_SENSOR = reglas_esquema(SENSOR) + [
     # 127 y 255 son códigos de error típicos de los pulsioxímetros; quedan cubiertos por > 100
     (F.col("spo2").isNotNull() & ((F.col("spo2") <= 0) | (F.col("spo2") > 100)),
      MOTIVO_SPO2_IMPOSIBLE),
+]
+
+REGLAS_SENSOR_READINGS = reglas_esquema(SENSOR_READINGS) + [
+    (F.col("reading_id").isNotNull() & (F.col("reading_id") <= 0),
+     "reading_id no válido (<= 0)"),
+    (F.col("paciente_id").isNotNull() & (F.col("paciente_id") <= 0),
+     "paciente_id no válido (<= 0)"),
+    (F.col("ecg_signal").isNotNull()
+     & (F.isnan(F.col("ecg_signal")) | ~F.col("ecg_signal").between(ECG_MIN_FISICO, ECG_MAX_FISICO)),
+     f"ecg_signal corrupto o fuera de rango físico ({ECG_MIN_FISICO} a {ECG_MAX_FISICO})"),
+    (F.col("pulse_rate").isNotNull()
+     & ~F.col("pulse_rate").between(PULSE_MIN_FISICO, PULSE_MAX_FISICO),
+     f"pulse_rate corrupto o fuera de rango físico ({PULSE_MIN_FISICO}-{PULSE_MAX_FISICO} ppm)"),
 ]
 
 
@@ -194,7 +210,35 @@ def silver_sensores(ts):
              orden=["_lsn", "_seqval"], es_borrado="_op = 1")
 
 
+def silver_sensor_readings(ts):
+    """Valida esquema, filtra registros corruptos a cuarentena y aplica MERGE en silver.sensor_readings."""
+    lote = (leer("bronze.sensor_readings_changes")
+            .where(F.col("_ingested_at") == F.lit(ts))
+            .withColumn("_seqval", F.coalesce(F.col("_seqval"), SEQVAL_CERO)))
+    if lote.isEmpty():
+        print(f"Silver sensor_readings: sin filas nuevas para el lote {ts}.")
+        return
+
+    lote = ultimo_por_clave(lote, ["reading_id"], ["_lsn", "_seqval"])
+
+    borrados = lote.where(F.col("_op") == 1)
+    vivos = lote.where(F.col("_op") != 1)
+
+    validas, rechazadas = separar(vivos, REGLAS_SENSOR_READINGS)
+
+    a_cuarentena(rechazadas, "silver.sensor_readings_quarantine", ts)
+    fusionar(validas.unionByName(borrados), "silver.sensor_readings",
+             SILVER_SENSOR_READINGS, clave=["reading_id"],
+             orden=["_lsn", "_seqval"], es_borrado="_op = 1")
+
+
 def procesar_lote(ts):
     """Orden obligatorio: los sensores se validan contra silver.pacientes ya actualizado."""
     silver_pacientes(ts)
     silver_sensores(ts)
+
+
+def procesar_lote_completo(ts):
+    """Procesa el lote ts para pacientes, sensores_paciente y sensor_readings."""
+    procesar_lote(ts)
+    silver_sensor_readings(ts)

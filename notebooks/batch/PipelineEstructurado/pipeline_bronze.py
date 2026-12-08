@@ -14,3 +14,15 @@ def bronze_pacientes(ts):
 
     # Sensores: CDC con evolución de esquema -> bronze.sensores_paciente_changes
     cdc.ingesta_sensores_cdc(ts)
+
+
+def bronze_sensor_readings(ts):
+    """Ingesta incremental CDC de dbo.sensor_readings -> bronze.sensor_readings_changes."""
+    sr = import_module("07_sensor_readings_cdc")
+    sr.ingesta_sensor_readings_cdc(ts)
+
+
+def bronze_completo(ts):
+    """Ejecuta la ingesta en Bronze de las tres tablas (pacientes, sensores_paciente y sensor_readings)."""
+    bronze_pacientes(ts)
+    bronze_sensor_readings(ts)

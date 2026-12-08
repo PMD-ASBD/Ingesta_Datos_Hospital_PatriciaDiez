@@ -26,6 +26,15 @@ SENSOR = [
     ("spo2",           "DOUBLE",    True),
 ]
 
+# Columnas de la tabla de origen dbo.sensor_readings (ECG y pulso)
+SENSOR_READINGS = [
+    ("reading_id",        "INT",       False),
+    ("paciente_id",       "INT",       False),
+    ("reading_timestamp", "TIMESTAMP", False),
+    ("ecg_signal",        "DOUBLE",    False),
+    ("pulse_rate",        "INT",       False),
+]
+
 # Columnas de linaje que se añaden a todas las tablas Delta
 LINAJE = [
     ("_ingested_at",  "TIMESTAMP", True),
@@ -94,6 +103,9 @@ crear("bronze.pacientes_changes", PACIENTE + LINAJE + CT )
 # Histórico de cambios capturados por CDC (diapositiva 10)
 crear("bronze.sensores_paciente_changes", SENSOR + LINAJE + CDC , particion="reading_date")
 
+# Histórico de cambios capturados por CDC para dbo.sensor_readings (ECG y pulso)
+crear("bronze.sensor_readings_changes", SENSOR_READINGS + LINAJE + CDC)
+
 # ---------------------------------------------------------------- Silver
 # Lecturas vigentes de pacientes con email y edad válidos, sin duplicados
 
@@ -103,6 +115,9 @@ SILVER_PACIENTES_CUARENTENA = PACIENTE + LINAJE + CT  + CONTROL_CUARENTENA
 
 SILVER_SENSORES  = SENSOR + LINAJE + VERSION_CDC + CONTROL_SILVER
 SILVER_CUARENTENA_SENSORES = SENSOR +  LINAJE    + CDC    + CONTROL_CUARENTENA                 
+
+SILVER_SENSOR_READINGS = SENSOR_READINGS + LINAJE + VERSION_CDC + CONTROL_SILVER
+SILVER_CUARENTENA_SENSOR_READINGS = SENSOR_READINGS + LINAJE + CDC + CONTROL_CUARENTENA
 
 
 crear("silver.pacientes", SILVER_PACIENTES )
@@ -115,6 +130,10 @@ crear("silver.sensores_paciente",SILVER_SENSORES, particion="reading_date")
 
 # Lecturas apartadas por no cumplir la política de calidad
 crear("silver.sensores_paciente_quarantine", SILVER_CUARENTENA_SENSORES)
+
+# Lecturas válidas y cuarentena de dbo.sensor_readings (ECG y pulso)
+crear("silver.sensor_readings", SILVER_SENSOR_READINGS)
+crear("silver.sensor_readings_quarantine", SILVER_CUARENTENA_SENSOR_READINGS)
 
 crear("silver._lotes_procesados", LOTES_PROCESADOS )
 # ---------------------------------------------------------------- Gold
@@ -153,6 +172,31 @@ crear("gold.lecturas_paciente",     GOLD_LECTURAS,             "reading_date")
 crear("gold.indicadores_horarios",  GOLD_INDICADORES_HORARIOS, "reading_date"),
 crear("gold.indicadores_diarios",   GOLD_INDICADORES_DIARIOS,  None),
 crear("gold._marca_agua",           MARCA_AGUA,                None),
+
+GOLD_SENSOR_READINGS_MEDIAS_DIARIAS = [
+    ("paciente_id",    "INT",    False),
+    ("reading_date",   "DATE",   False),
+    ("num_lecturas",   "BIGINT", False),
+    ("avg_ecg_signal", "DOUBLE", True),
+    ("avg_pulse_rate", "DOUBLE", True),
+    ("min_pulse_rate", "INT",    True),
+    ("max_pulse_rate", "INT",    True),
+]
+
+GOLD_SENSOR_READINGS_PULSOS_ANOMALOS = [
+    ("paciente_id",     "INT",       False),
+    ("reading_date",    "DATE",      False),
+    ("total_anomalias", "BIGINT",    False),
+    ("pulsos_bajos",    "BIGINT",    True),
+    ("pulsos_altos",    "BIGINT",    True),
+    ("min_pulse_rate",  "INT",       True),
+    ("max_pulse_rate",  "INT",       True),
+    ("avg_ecg_signal",  "DOUBLE",    True),
+    ("ultima_anomalia", "TIMESTAMP", True),
+]
+
+crear("gold.sensor_readings_medias_diarias",  GOLD_SENSOR_READINGS_MEDIAS_DIARIAS,  None)
+crear("gold.sensor_readings_pulsos_anomalos", GOLD_SENSOR_READINGS_PULSOS_ANOMALOS, None)
 
 
 

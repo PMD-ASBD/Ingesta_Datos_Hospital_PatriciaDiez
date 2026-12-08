@@ -37,12 +37,16 @@ from pipeline_silver import MOTIVO_SPO2_IMPOSIBLE
 
 TEMP_NORMAL_MIN, TEMP_NORMAL_MAX = 35.0, 38.0
 SPO2_ANORMAL_MIN, SPO2_ANORMAL_MAX = 85.0, 95.0   # [85, 95): de 85 a 94,x %
+PULSE_ANOMALO_MIN, PULSE_ANOMALO_MAX = 40, 180    # anomalías: pulso < 40 o > 180
 
 LECTURAS = "silver.sensores_paciente"
 PACIENTES = "silver.pacientes"
 CUARENTENA = "silver.sensores_paciente_quarantine"
+SENSOR_READINGS_SILVER = "silver.sensor_readings"
 HORARIOS = "gold.indicadores_horarios"
 DIARIOS = "gold.indicadores_diarios"
+GOLD_SR_MEDIAS = "gold.sensor_readings_medias_diarias"
+GOLD_SR_ANOMALOS = "gold.sensor_readings_pulsos_anomalos"
 # tabla -> (columnas, partición, columna por la que se sustituye en el recálculo)
 TABLAS_GOLD = {
     "gold.lecturas_paciente": (GOLD_LECTURAS, "reading_date", "reading_date"),
@@ -253,3 +257,60 @@ def publicar(completo=False):
     escribir(indicadores_diarios(dias), DIARIOS, dias)
     # La marca se guarda al final: si algo falla, la próxima vez se recalculan los mismos días
     guardar_marca(hasta)
+
+
+def publicar_sensor_readings_sql():
+    """Publica las tablas Gold de sensor_readings usando consultas Spark SQL:
+    - gold.sensor_readings_medias_diarias: medias diarias por paciente de ECG y pulso.
+    - gold.sensor_readings_pulsos_anomalos: pacientes con pulsos anómalos (< 40 o > 180).
+    """
+    if not existe(SENSOR_READINGS_SILVER):
+        log.info("Gold sensor_readings: %s no existe todavía", SENSOR_READINGS_SILVER)
+        return None, None
+
+    leer(SENSOR_READINGS_SILVER).createOrReplaceTempView("v_silver_sensor_readings")
+
+    medias_diarias = spark.sql("""
+        SELECT
+            paciente_id,
+            CAST(reading_timestamp AS DATE) AS reading_date,
+            COUNT(*)                        AS num_lecturas,
+            ROUND(AVG(ecg_signal), 4)       AS avg_ecg_signal,
+            ROUND(AVG(pulse_rate), 2)       AS avg_pulse_rate,
+            MIN(pulse_rate)                 AS min_pulse_rate,
+            MAX(pulse_rate)                 AS max_pulse_rate
+        FROM v_silver_sensor_readings
+        WHERE NOT _deleted
+        GROUP BY paciente_id, CAST(reading_timestamp AS DATE)
+        ORDER BY reading_date DESC, paciente_id
+    """)
+
+    pulsos_anomalos = spark.sql(f"""
+        SELECT
+            paciente_id,
+            CAST(reading_timestamp AS DATE)                                   AS reading_date,
+            COUNT(*)                                                          AS total_anomalias,
+            SUM(CASE WHEN pulse_rate < {PULSE_ANOMALO_MIN} THEN 1 ELSE 0 END) AS pulsos_bajos,
+            SUM(CASE WHEN pulse_rate > {PULSE_ANOMALO_MAX} THEN 1 ELSE 0 END) AS pulsos_altos,
+            MIN(pulse_rate)                                                   AS min_pulse_rate,
+            MAX(pulse_rate)                                                   AS max_pulse_rate,
+            ROUND(AVG(ecg_signal), 4)                                         AS avg_ecg_signal,
+            MAX(reading_timestamp)                                            AS ultima_anomalia
+        FROM v_silver_sensor_readings
+        WHERE NOT _deleted
+          AND (pulse_rate < {PULSE_ANOMALO_MIN} OR pulse_rate > {PULSE_ANOMALO_MAX})
+        GROUP BY paciente_id, CAST(reading_timestamp AS DATE)
+        ORDER BY reading_date DESC, paciente_id
+    """)
+
+    if not existe(GOLD_SR_MEDIAS):
+        crear(GOLD_SR_MEDIAS, GOLD_SENSOR_READINGS_MEDIAS_DIARIAS)
+    if not existe(GOLD_SR_ANOMALOS):
+        crear(GOLD_SR_ANOMALOS, GOLD_SENSOR_READINGS_PULSOS_ANOMALOS)
+
+    (medias_diarias.write.format("delta").mode("overwrite")
+     .save(ruta(GOLD_SR_MEDIAS)))
+    (pulsos_anomalos.write.format("delta").mode("overwrite")
+     .save(ruta(GOLD_SR_ANOMALOS)))
+
+    return medias_diarias, pulsos_anomalos
